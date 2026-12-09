@@ -1,0 +1,8 @@
+{
+  "name": "backend-rewardhub",
+  "version": "1.0.0",
+  "dependencies": {
+    "firebase-admin": "^12.0.0",
+    "imapflow": "^2.12.2"
+  }
+}
