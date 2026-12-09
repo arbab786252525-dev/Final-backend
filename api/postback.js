@@ -48,31 +48,51 @@ function initFirebase() {
   return admin.firestore();
 }
 
-function parseIncomingParams(req) {
-  let parsedBody = {};
+function getAllParams(req) {
+  const merged = {};
+
+  // 1. Parse raw query string from req.url so nothing is missed
+  try {
+    const rawUrl = req.url || "/";
+    const host = req.headers?.host || "www.indotask.site";
+    const parsedUrl = new URL(rawUrl, `https://${host}`);
+    for (const [k, v] of parsedUrl.searchParams.entries()) {
+      merged[k] = v;
+    }
+  } catch (_) {}
+
+  // 2. Merge req.query
+  if (req.query && typeof req.query === "object") {
+    for (const [k, v] of Object.entries(req.query)) {
+      if (v !== undefined) merged[k] = v;
+    }
+  }
+
+  // 3. Merge req.body (JSON, URL-encoded, or object)
   if (typeof req.body === "string" && req.body.trim()) {
     try {
-      parsedBody = JSON.parse(req.body);
+      const jsonBody = JSON.parse(req.body);
+      if (jsonBody && typeof jsonBody === "object") {
+        Object.assign(merged, jsonBody);
+      }
     } catch (_) {
-      const searchParams = new URLSearchParams(req.body);
-      for (const [k, v] of searchParams.entries()) {
-        parsedBody[k] = v;
+      const sp = new URLSearchParams(req.body);
+      for (const [k, v] of sp.entries()) {
+        merged[k] = v;
       }
     }
   } else if (req.body && typeof req.body === "object") {
-    parsedBody = req.body;
+    Object.assign(merged, req.body);
   }
 
-  const q = req.query && typeof req.query === "object" ? req.query : {};
-  return { ...parsedBody, ...q };
+  return merged;
 }
 
-function isValidOfferwallSignature(uid, txId, rawAmount, incomingSig) {
+function isValidSignature(uid, txId, rawAmount, incomingSig) {
   if (!OFFERWALL_SECRET || !incomingSig) return false;
-  const payload = `${uid}:${txId}:${rawAmount}`;
   const expected = crypto
     .createHmac("sha256", OFFERWALL_SECRET)
-    .update(payload)
+    .update(`${uid}:${txId}:${rawAmount}`)
     .digest("hex");
 
   const sigBuf = Buffer.from(String(incomingSig).trim(), "utf8");
@@ -92,14 +112,19 @@ async function handler(req, res) {
   }
 
   try {
-    const params = parseIncomingParams(req);
+    const params = getAllParams(req);
 
-    // Map Offerwall.GG parameters (user, tx, amount, sig, test, offer, status)
     const uid = String(
-      params.uid || params.user || params.userId || params.user_id || params.subid || ""
+      params.user || params.userId || params.uid || params.user_id || params.subid || ""
     ).trim();
     const txId = String(
-      params.tx || params.tx_id || params.transactionId || params.transaction_id || params.conversion_id || params.lead_id || ""
+      params.tx ||
+        params.transactionId ||
+        params.tx_id ||
+        params.transaction_id ||
+        params.conversion_id ||
+        params.lead_id ||
+        ""
     ).trim();
     const rawAmount = String(
       params.amount ?? params.currencyAmount ?? params.payout ?? params.reward ?? ""
@@ -112,14 +137,20 @@ async function handler(req, res) {
     const incomingSig = String(params.sig || params.signature || "").trim();
 
     if (!uid) {
-      return res.status(400).json({ success: false, error: "uid is required" });
+      return res.status(400).json({
+        success: false,
+        error: "uid is required",
+        handlerVersion: "offerwall-v2",
+      });
     }
 
-    // Verify HMAC-SHA256 signature when sig is sent or OFFERWALL_SECRET is active
     if (incomingSig || OFFERWALL_SECRET) {
-      const valid = isValidOfferwallSignature(uid, txId, rawAmount, incomingSig);
-      if (!valid) {
-        return res.status(403).json({ success: false, error: "invalid signature" });
+      if (!isValidSignature(uid, txId, rawAmount, incomingSig)) {
+        return res.status(403).json({
+          success: false,
+          error: "invalid signature",
+          handlerVersion: "offerwall-v2",
+        });
       }
     }
 
@@ -130,10 +161,12 @@ async function handler(req, res) {
 
     const numericAmount = Number(rawAmount);
     if (!Number.isFinite(numericAmount) || numericAmount === 0) {
-      return res.status(400).json({ success: false, error: "Valid non-zero amount is required" });
+      return res.status(400).json({
+        success: false,
+        error: "Valid non-zero amount is required",
+      });
     }
 
-    // Reversals can arrive with status="reversed" or negative amount
     const delta =
       status === "reversed" && numericAmount > 0 ? -Math.abs(numericAmount) : numericAmount;
 
@@ -190,23 +223,10 @@ async function handler(req, res) {
     });
 
     if (result.duplicate) {
-      return res.status(200).json({
-        success: true,
-        duplicate: true,
-        tx_id: result.txId,
-        message: "ok",
-      });
+      return res.status(200).send("ok");
     }
 
-    return res.status(200).json({
-      success: true,
-      credited: result.delta > 0,
-      reversed: result.delta < 0,
-      tx_id: result.txId,
-      uid,
-      amount: result.delta,
-      balance: result.balance,
-    });
+    return res.status(200).send("ok");
   } catch (err) {
     if (err.message === "USER_NOT_FOUND") {
       return res.status(404).json({ success: false, error: "User not found" });
@@ -223,4 +243,4 @@ module.exports = handler;
 module.exports.default = handler;
 module.exports.handler = handler;
 module.exports.postbackHandler = handler;
-                            
+  
