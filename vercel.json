@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "rewrites": [
+    {
+      "source": "/api/postback",
+      "destination": "/api/postback.js"
+    },
+    {
+      "source": "/api/sign-wall",
+      "destination": "/api/sign-wall.js"
+    },
+    {
+      "source": "/api/verify-deposit",
+      "destination": "/api/verify-deposit.js"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate"
+        }
+      ]
+    }
+  ]
+}
